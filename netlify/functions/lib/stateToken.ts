@@ -1,139 +1,112 @@
-import crypto from 'node:crypto';
-import { MAX_CLARIFICATIONS, MAX_HINTS, MAX_TURNS } from '../../../shared/conceptCard';
-import type { RunState } from '../../../shared/types';
+import crypto from "node:crypto";
+import type { RunState } from "../../../shared/types.ts";
 
-export const STATE_TOKEN_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+const DEFAULT_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+const DEV_FALLBACK_SECRET = "dev-insecure-local-state-secret-change-in-prod";
 
-interface SignedPayload {
-  v: 1;
-  state: RunState;
-  exp: number;
-}
-
-export class StateTokenError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'StateTokenError';
+function getStateSecret(): string {
+  const secret = process.env.STATE_SECRET?.trim();
+  if (secret && secret.length >= 16) {
+    return secret;
   }
+  if (process.env.NODE_ENV === "production" || process.env.NETLIFY === "true") {
+    throw new Error("STATE_SECRET environment variable must be set (min 16 chars).");
+  }
+  return DEV_FALLBACK_SECRET;
 }
 
-function base64UrlEncode(input: string | Buffer): string {
+function toBase64Url(input: Buffer | string): string {
   return Buffer.from(input)
-    .toString('base64')
-    .replaceAll('+', '-')
-    .replaceAll('/', '_')
-    .replaceAll('=', '');
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
 }
 
-function base64UrlDecode(input: string): string {
-  const padded = input.replaceAll('-', '+').replaceAll('_', '/');
+function fromBase64Url(input: string): Buffer {
+  const padded = input.replace(/-/g, "+").replace(/_/g, "/");
   const padLen = (4 - (padded.length % 4)) % 4;
-  return Buffer.from(padded + '='.repeat(padLen), 'base64').toString('utf8');
+  return Buffer.from(padded + "=".repeat(padLen), "base64");
 }
 
-function signData(encodedPayload: string, secret: string): string {
-  return base64UrlEncode(
-    crypto.createHmac('sha256', secret).update(encodedPayload).digest(),
-  );
+function signPayload(encodedPayload: string, secret: string): string {
+  const hmac = crypto.createHmac("sha256", secret).update(encodedPayload).digest();
+  return toBase64Url(hmac);
 }
 
-function isValidRunState(obj: unknown): obj is RunState {
-  if (!obj || typeof obj !== 'object') return false;
-  const s = obj as Record<string, unknown>;
-  if (typeof s.runId !== 'string' || s.runId.length < 4) return false;
-  if (
-    typeof s.turn !== 'number' ||
-    !Number.isInteger(s.turn) ||
-    s.turn < 0 ||
-    s.turn > MAX_TURNS
-  ) {
-    return false;
-  }
-  if (
-    typeof s.hintsGiven !== 'number' ||
-    !Number.isInteger(s.hintsGiven) ||
-    s.hintsGiven < 0 ||
-    s.hintsGiven > MAX_HINTS
-  ) {
-    return false;
-  }
-  if (typeof s.clarificationUsed !== 'boolean') return false;
-  if (s.clarificationUsed && s.hintsGiven > MAX_CLARIFICATIONS && s.hintsGiven > 1) {
-    return false;
-  }
-  if (s.status !== 'active' && s.status !== 'completed') return false;
-  if (typeof s.createdAt !== 'number' || !Number.isFinite(s.createdAt)) return false;
-  if (!Array.isArray(s.history)) return false;
-  if (s.history.length !== s.turn) return false;
-  return true;
+export function signRunState(state: RunState, secretOverride?: string): string {
+  const secret = secretOverride ?? getStateSecret();
+  const payload = JSON.stringify(state);
+  const encodedPayload = toBase64Url(payload);
+  const signature = signPayload(encodedPayload, secret);
+  return `${encodedPayload}.${signature}`;
 }
 
-export function signRunState(
-  state: RunState,
-  secret: string,
-  now = Date.now(),
-  ttlMs = STATE_TOKEN_TTL_MS,
-): string {
-  if (!secret || secret.length < 8) {
-    throw new Error('STATE_SECRET must be configured with at least 8 characters.');
-  }
-  const payload: SignedPayload = {
-    v: 1,
-    state,
-    exp: now + ttlMs,
-  };
-  const encoded = base64UrlEncode(JSON.stringify(payload));
-  const sig = signData(encoded, secret);
-  return `${encoded}.${sig}`;
+export interface VerifyTokenResult {
+  valid: boolean;
+  state?: RunState;
+  error?: string;
 }
 
 export function verifyRunState(
   token: string,
-  secret: string,
-  now = Date.now(),
-): RunState {
-  if (!secret || secret.length < 8) {
-    throw new Error('STATE_SECRET must be configured with at least 8 characters.');
-  }
-  if (!token || typeof token !== 'string') {
-    throw new StateTokenError('Missing state token.');
-  }
-  const parts = token.split('.');
-  if (parts.length !== 2) {
-    throw new StateTokenError('Malformed state token.');
-  }
-  const [encoded, providedSig] = parts;
-  if (!encoded || !providedSig) {
-    throw new StateTokenError('Malformed state token.');
+  options?: { secretOverride?: string; nowMs?: number; ttlMs?: number }
+): VerifyTokenResult {
+  if (!token || typeof token !== "string") {
+    return { valid: false, error: "Missing state token." };
   }
 
-  const expectedSig = signData(encoded, secret);
-  const providedBuf = Buffer.from(providedSig, 'utf8');
-  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  const parts = token.split(".");
+  if (parts.length !== 2) {
+    return { valid: false, error: "Malformed state token." };
+  }
+
+  const [encodedPayload, providedSig] = parts;
+  if (!encodedPayload || !providedSig) {
+    return { valid: false, error: "Malformed state token." };
+  }
+
+  const secret = options?.secretOverride ?? getStateSecret();
+  const expectedSig = signPayload(encodedPayload, secret);
+
+  const providedBuf = Buffer.from(providedSig, "utf8");
+  const expectedBuf = Buffer.from(expectedSig, "utf8");
+
   if (
     providedBuf.length !== expectedBuf.length ||
     !crypto.timingSafeEqual(providedBuf, expectedBuf)
   ) {
-    throw new StateTokenError('Invalid state token signature.');
+    return { valid: false, error: "Invalid state token signature." };
   }
 
-  let parsed: unknown;
   try {
-    parsed = JSON.parse(base64UrlDecode(encoded));
+    const rawJson = fromBase64Url(encodedPayload).toString("utf8");
+    const parsed = JSON.parse(rawJson) as RunState;
+
+    if (
+      typeof parsed.runId !== "string" ||
+      typeof parsed.turn !== "number" ||
+      typeof parsed.hintsGiven !== "number" ||
+      typeof parsed.clarificationUsed !== "boolean" ||
+      !Array.isArray(parsed.history) ||
+      (parsed.status !== "active" && parsed.status !== "completed") ||
+      typeof parsed.issuedAt !== "number"
+    ) {
+      return { valid: false, error: "Corrupted state payload." };
+    }
+
+    if (parsed.turn < 0 || parsed.turn > 3 || parsed.hintsGiven < 0 || parsed.hintsGiven > 2) {
+      return { valid: false, error: "State counters out of bounds." };
+    }
+
+    const nowMs = options?.nowMs ?? Date.now();
+    const ttlMs = options?.ttlMs ?? DEFAULT_TTL_MS;
+    if (nowMs - parsed.issuedAt > ttlMs) {
+      return { valid: false, error: "State token has expired. Please start a new run." };
+    }
+
+    return { valid: true, state: parsed };
   } catch {
-    throw new StateTokenError('Corrupted state token payload.');
+    return { valid: false, error: "Failed to decode state token." };
   }
-
-  if (!parsed || typeof parsed !== 'object') {
-    throw new StateTokenError('Invalid state token payload.');
-  }
-  const p = parsed as Partial<SignedPayload>;
-  if (p.v !== 1 || typeof p.exp !== 'number' || !isValidRunState(p.state)) {
-    throw new StateTokenError('Invalid state structure.');
-  }
-  if (now > p.exp) {
-    throw new StateTokenError('State token has expired.');
-  }
-
-  return p.state;
 }

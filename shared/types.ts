@@ -1,39 +1,30 @@
 export type Verdict =
-  | 'correct'
-  | 'partial'
-  | 'incorrect'
-  | 'off_topic'
-  | 'empty'
-  | 'injection'
-  | 'solution_request';
+  | "correct"
+  | "partial"
+  | "incorrect"
+  | "off_topic"
+  | "empty"
+  | "injection"
+  | "solution_request";
 
 export type TutorAction =
-  | 'clarify'
-  | 'hint1'
-  | 'hint2'
-  | 'redirect'
-  | 'solution'
-  | 'summary';
+  | "clarify"
+  | "hint1"
+  | "hint2"
+  | "redirect"
+  | "solution"
+  | "summary";
+
+export type RunStatus = "active" | "completed";
 
 export type UnderstandingLabel =
-  | 'Demonstrated Understanding'
-  | 'Developing'
-  | 'Getting Started';
+  | "Demonstrated Understanding"
+  | "Developing"
+  | "Getting Started";
 
-export type RunStatus = 'active' | 'completed';
-
-export interface ReferenceStep {
-  iter: number;
-  low: number;
-  high: number;
-  mid: number;
-  arrMid: number;
-  decision: string;
-}
-
-export interface TurnHistoryEntry {
+export interface ConversationTurn {
   turn: number;
-  userMessage: string;
+  learnerMessage: string;
   verdict: Verdict;
   action: TutorAction;
   tutorMessage: string;
@@ -45,12 +36,12 @@ export interface RunState {
   turn: number;
   hintsGiven: number;
   clarificationUsed: boolean;
-  history: TurnHistoryEntry[];
+  history: ConversationTurn[];
   status: RunStatus;
-  createdAt: number;
+  issuedAt: number;
 }
 
-export interface EvaluationResult {
+export interface EvaluatorResult {
   verdict: Verdict;
   missing_elements: string[];
   misconception: string | null;
@@ -58,36 +49,32 @@ export interface EvaluationResult {
   tutor_message: string;
 }
 
-export interface AssessmentSummary {
+export interface SummaryOutcome {
   label: UnderstandingLabel;
   reason: string;
   nextStep: string;
+  showReferenceTable: boolean;
 }
 
 export interface TutorApiRequest {
-  action: 'init' | 'submit' | 'show_solution';
-  message?: string;
-  stateToken?: string;
+  message: string;
+  stateToken?: string | null;
+  requestSolution?: boolean;
 }
 
 export interface TutorApiResponse {
   stateToken: string;
-  state: {
-    runId: string;
-    turn: number;
-    maxTurns: number;
-    hintsGiven: number;
-    maxHints: number;
-    clarificationUsed: boolean;
-    status: RunStatus;
-  };
-  lastAction?: TutorAction;
-  hintLevel?: 1 | 2 | null;
-  tutorMessage?: string;
-  verdict?: Verdict;
-  misconception?: string | null;
-  assessment?: AssessmentSummary | null;
-  showReferenceSolution?: boolean;
-  referenceSteps?: readonly ReferenceStep[];
+  turn: number;
+  maxTurns: number;
+  hintsGiven: number;
+  maxHints: number;
+  clarificationUsed: boolean;
+  status: RunStatus;
+  action: TutorAction;
+  hintLevel: 1 | 2 | null;
+  tutorMessage: string;
+  misconception: string | null;
   fallbackMode: boolean;
+  fallbackBanner: string | null;
+  summary: SummaryOutcome | null;
 }

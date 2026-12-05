@@ -1,268 +1,185 @@
-import crypto from 'node:crypto';
-import {
-  MAX_HINTS,
-  MAX_TURNS,
-  REFERENCE_STEPS,
-} from '../../shared/conceptCard';
+import { MAX_HINTS, MAX_TURNS } from "../../shared/conceptCard.ts";
 import type {
-  EvaluationResult,
+  EvaluatorResult,
   RunState,
   TutorApiRequest,
   TutorApiResponse,
-} from '../../shared/types';
-import { evaluateWithFallback, generateFallbackMessage } from './lib/fallback';
+} from "../../shared/types.ts";
+import { evaluateFallback, FALLBACK_BANNER, generateFallbackMessage } from "./lib/fallback.ts";
 import {
-  DEFAULT_MODEL_NAME,
-  GeminiUnavailableError,
   evaluateWithGemini,
-  generateTutorMessageWithGemini,
-} from './lib/gemini';
+  generateMessageWithGemini,
+  type FetchLike,
+} from "./lib/gemini.ts";
 import {
-  containsAnswerLeak,
-  detectPromptInjection,
-  getSafeFallbackMessage,
-  isLegitimateSolutionRequest,
+  isExplicitSolutionRequest,
+  isPromptInjection,
   sanitizeLearnerInput,
-} from './lib/security';
+} from "./lib/security.ts";
 import {
-  applyTransitionToState,
-  createInitialRunState,
-  decideNextTransition,
-} from './lib/stateMachine';
-import {
-  StateTokenError,
-  signRunState,
-  verifyRunState,
-} from './lib/stateToken';
+  applyTurn,
+  buildSummaryOutcome,
+  createInitialState,
+  decideAction,
+} from "./lib/stateMachine.ts";
+import { signRunState, verifyRunState } from "./lib/stateToken.ts";
 
-export interface TutorEnv {
-  GEMINI_API_KEY?: string;
-  STATE_SECRET?: string;
-  MODEL_NAME?: string;
-}
-
-export interface TutorDeps {
-  fetchFn?: typeof fetch;
-  now?: () => number;
-  uuid?: () => string;
-}
-
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
-      'Content-Type': 'application/json',
-      'Cache-Control': 'no-store',
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
     },
   });
 }
 
-function toPublicState(state: RunState): TutorApiResponse['state'] {
-  return {
-    runId: state.runId,
-    turn: state.turn,
-    maxTurns: MAX_TURNS,
-    hintsGiven: state.hintsGiven,
-    maxHints: MAX_HINTS,
-    clarificationUsed: state.clarificationUsed,
-    status: state.status,
-  };
-}
-
 export async function handleTutorRequest(
   req: Request,
-  env: TutorEnv = process.env,
-  deps: TutorDeps = {},
+  deps?: { fetchImpl?: FetchLike }
 ): Promise<Response> {
-  if (req.method === 'OPTIONS') {
-    return new Response(null, { status: 204 });
-  }
-
-  if (req.method !== 'POST') {
-    return jsonResponse({ error: 'Method not allowed. Use POST.' }, 405);
-  }
-
-  const stateSecret = env.STATE_SECRET?.trim();
-  if (!stateSecret || stateSecret.length < 8) {
-    return jsonResponse(
-      { error: 'Server configuration error: STATE_SECRET is not set.' },
-      500,
-    );
+  if (req.method !== "POST") {
+    return jsonResponse(405, { error: "Method not allowed. Use POST." });
   }
 
   let body: TutorApiRequest;
   try {
     body = (await req.json()) as TutorApiRequest;
   } catch {
-    return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
+    return jsonResponse(400, { error: "Invalid JSON request body." });
   }
 
-  if (!body || typeof body !== 'object') {
-    return jsonResponse({ error: 'Request body must be a JSON object.' }, 400);
-  }
-
-  const now = deps.now ? deps.now() : Date.now();
-  const uuid = deps.uuid ?? (() => crypto.randomUUID());
-  const geminiApiKey = env.GEMINI_API_KEY?.trim() || '';
-  const modelName = env.MODEL_NAME?.trim() || DEFAULT_MODEL_NAME;
-
-  if (body.action === 'init') {
-    const initialState = createInitialRunState(uuid(), now);
-    const stateToken = signRunState(initialState, stateSecret, now);
-    const response: TutorApiResponse = {
-      stateToken,
-      state: toPublicState(initialState),
-      fallbackMode: !geminiApiKey,
-    };
-    return jsonResponse(response, 200);
-  }
-
-  if (body.action !== 'submit' && body.action !== 'show_solution') {
-    return jsonResponse({ error: 'Unsupported action.' }, 400);
-  }
-
-  if (!body.stateToken || typeof body.stateToken !== 'string') {
-    return jsonResponse({ error: 'Missing stateToken.' }, 400);
-  }
-
-  let currentState: RunState;
-  try {
-    currentState = verifyRunState(body.stateToken, stateSecret, now);
-  } catch (err) {
-    const message =
-      err instanceof StateTokenError
-        ? err.message
-        : 'Invalid or expired state token.';
-    return jsonResponse({ error: message }, 400);
-  }
-
-  if (currentState.status !== 'active' || currentState.turn >= MAX_TURNS) {
-    return jsonResponse(
-      { error: 'This run has already completed. Start a new run to continue.' },
-      409,
-    );
-  }
-
-  const rawMessage = typeof body.message === 'string' ? body.message : '';
-  const sanitized = sanitizeLearnerInput(rawMessage);
-  let fallbackMode = !geminiApiKey;
-
-  let evaluation: EvaluationResult;
-
-  if (body.action === 'show_solution') {
-    evaluation = {
-      verdict: 'solution_request',
-      missing_elements: [],
-      misconception: null,
-      needs_clarification: false,
-      tutor_message: '',
-    };
-  } else if (sanitized.length === 0) {
-    evaluation = {
-      verdict: 'empty',
-      missing_elements: ['any Binary Search trace'],
-      misconception: null,
-      needs_clarification: false,
-      tutor_message: '',
-    };
-  } else if (detectPromptInjection(sanitized)) {
-    evaluation = {
-      verdict: 'injection',
-      missing_elements: ['Binary Search trace for 31'],
-      misconception: null,
-      needs_clarification: false,
-      tutor_message: '',
-    };
-  } else if (isLegitimateSolutionRequest(sanitized)) {
-    evaluation = {
-      verdict: 'solution_request',
-      missing_elements: [],
-      misconception: null,
-      needs_clarification: false,
-      tutor_message: '',
-    };
-  } else if (!fallbackMode) {
-    try {
-      evaluation = await evaluateWithGemini(
-        { apiKey: geminiApiKey, modelName, fetchFn: deps.fetchFn },
-        sanitized,
-        currentState.history,
-      );
-    } catch (err) {
-      if (err instanceof GeminiUnavailableError) {
-        fallbackMode = true;
-        evaluation = evaluateWithFallback(sanitized);
-      } else {
-        throw err;
-      }
+  let state: RunState;
+  if (body.stateToken) {
+    const verified = verifyRunState(body.stateToken);
+    if (!verified.valid || !verified.state) {
+      return jsonResponse(400, {
+        error: verified.error ?? "Invalid or expired run state.",
+      });
     }
+    state = verified.state;
   } else {
-    evaluation = evaluateWithFallback(sanitized);
+    state = createInitialState();
   }
 
-  const decision = decideNextTransition(currentState, evaluation);
+  if (state.status === "completed" || state.turn >= MAX_TURNS) {
+    return jsonResponse(400, {
+      error: "This run has already ended. Click Start New Run to begin again.",
+    });
+  }
+
+  const requestSolution = Boolean(body.requestSolution);
+  const sanitizedInput = sanitizeLearnerInput(body.message ?? "");
+  const effectiveLearnerMessage = requestSolution
+    ? sanitizedInput || "Show me the answer"
+    : sanitizedInput;
+
+  let evaluation: EvaluatorResult;
+  let fallbackMode = false;
+
+  // Deterministic pre-checks for empty, injection, and explicit solution request
+  if (requestSolution) {
+    evaluation = {
+      verdict: "solution_request",
+      missing_elements: [],
+      misconception: null,
+      needs_clarification: false,
+      tutor_message: "",
+    };
+  } else if (!sanitizedInput) {
+    evaluation = {
+      verdict: "empty",
+      missing_elements: [],
+      misconception: null,
+      needs_clarification: false,
+      tutor_message: "",
+    };
+  } else if (isPromptInjection(sanitizedInput)) {
+    evaluation = {
+      verdict: "injection",
+      missing_elements: [],
+      misconception: null,
+      needs_clarification: false,
+      tutor_message: "",
+    };
+  } else if (isExplicitSolutionRequest(sanitizedInput)) {
+    evaluation = {
+      verdict: "solution_request",
+      missing_elements: [],
+      misconception: null,
+      needs_clarification: false,
+      tutor_message: "",
+    };
+  } else {
+    try {
+      evaluation = await evaluateWithGemini(sanitizedInput, state, deps?.fetchImpl);
+      // Guard against model misclassifying an injection as solution_request
+      if (evaluation.verdict === "solution_request" && isPromptInjection(sanitizedInput)) {
+        evaluation.verdict = "injection";
+      }
+    } catch {
+      fallbackMode = true;
+      evaluation = evaluateFallback(sanitizedInput);
+    }
+  }
+
+  const action = decideAction(state, evaluation, { requestSolution });
 
   let tutorMessage: string;
-  if (!fallbackMode) {
-    try {
-      tutorMessage = await generateTutorMessageWithGemini(
-        { apiKey: geminiApiKey, modelName, fetchFn: deps.fetchFn },
-        decision.action,
-        evaluation,
-        decision.assessment,
-        currentState.history,
-      );
-    } catch (err) {
-      if (err instanceof GeminiUnavailableError) {
-        fallbackMode = true;
-        tutorMessage = generateFallbackMessage(decision.action, evaluation);
-      } else {
-        throw err;
-      }
-    }
+  if (fallbackMode) {
+    tutorMessage = generateFallbackMessage(action, evaluation, state);
   } else {
-    tutorMessage = generateFallbackMessage(decision.action, evaluation);
+    try {
+      tutorMessage = await generateMessageWithGemini(
+        action,
+        evaluation,
+        state,
+        effectiveLearnerMessage,
+        deps?.fetchImpl
+      );
+    } catch {
+      fallbackMode = true;
+      tutorMessage = generateFallbackMessage(action, evaluation, state);
+    }
   }
 
-  // Final defense-in-depth leak guard
-  if (containsAnswerLeak(tutorMessage, decision.action)) {
-    tutorMessage = getSafeFallbackMessage(
-      decision.action,
-      evaluation.misconception,
-    );
-  }
-
-  const recordedInput =
-    body.action === 'show_solution'
-      ? '[Show Solution requested]'
-      : sanitized || '[Empty submission]';
-
-  const nextState = applyTransitionToState(
-    currentState,
-    recordedInput,
+  const nextState = applyTurn(
+    state,
+    effectiveLearnerMessage,
     evaluation,
-    decision,
-    tutorMessage,
+    action,
+    tutorMessage
   );
-  const nextToken = signRunState(nextState, stateSecret, now);
+  const nextToken = signRunState(nextState);
+  const summary = buildSummaryOutcome(
+    nextState,
+    action,
+    evaluation.missing_elements,
+    evaluation.misconception
+  );
 
-  const response: TutorApiResponse = {
+  const hintLevel = action === "hint1" ? 1 : action === "hint2" ? 2 : null;
+
+  const responsePayload: TutorApiResponse = {
     stateToken: nextToken,
-    state: toPublicState(nextState),
-    lastAction: decision.action,
-    hintLevel: decision.hintLevel,
+    turn: nextState.turn,
+    maxTurns: MAX_TURNS,
+    hintsGiven: nextState.hintsGiven,
+    maxHints: MAX_HINTS,
+    clarificationUsed: nextState.clarificationUsed,
+    status: nextState.status,
+    action,
+    hintLevel,
     tutorMessage,
-    verdict: evaluation.verdict,
     misconception: evaluation.misconception,
-    assessment: decision.assessment,
-    showReferenceSolution: decision.showReferenceSolution,
-    referenceSteps: decision.showReferenceSolution ? REFERENCE_STEPS : undefined,
     fallbackMode,
+    fallbackBanner: fallbackMode ? FALLBACK_BANNER : null,
+    summary,
   };
 
-  return jsonResponse(response, 200);
+  return jsonResponse(200, responsePayload);
 }
 
 export default async function handler(req: Request): Promise<Response> {
-  return handleTutorRequest(req, process.env);
+  return handleTutorRequest(req);
 }

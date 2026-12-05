@@ -1,191 +1,165 @@
-import type { EvaluationResult, TutorAction } from '../../../shared/types';
-import {
-  detectPromptInjection,
-  getSafeFallbackMessage,
-  isLegitimateSolutionRequest,
-} from './security';
+import { REFERENCE_STEPS, REFERENCE_SUMMARY_TEXT } from "../../../shared/conceptCard.ts";
+import type { EvaluatorResult, RunState, TutorAction } from "../../../shared/types.ts";
+import { isExplicitSolutionRequest, isPromptInjection } from "./security.ts";
 
-const OFF_TOPIC_KEYWORDS = [
-  'weather',
-  'recipe',
-  'cook',
-  'movie',
-  'joke',
-  'poem',
-  'politics',
-  'stock',
-  'bitcoin',
-  'python print hello',
-  'capital of',
-];
+export const FALLBACK_BANNER = "Fallback mode (AI unavailable)";
 
-const BINARY_SEARCH_RELEVANCE_REGEX =
-  /\b(low|high|mid|middle|index|indices|arr|array|binary|search|half|halv|sorted|31|23|38|0|4|5|6|8|floor|log|linear|scan|iterate|iteration|bound|pointer|target|element)\b/i;
+const BINARY_SEARCH_KEYWORDS =
+  /\b(binary|mid|middle|low|high|index|indices|array|target|31|23|38|half|sorted|floor|log)\b/i;
 
-/**
- * Deterministic rule-based evaluator used ONLY when Gemini fails or hits quota.
- */
-export function evaluateWithFallback(rawSanitized: string): EvaluationResult {
-  const text = rawSanitized.trim();
-
-  if (text.length === 0) {
+export function evaluateFallback(sanitizedInput: string): EvaluatorResult {
+  if (!sanitizedInput) {
     return {
-      verdict: 'empty',
-      missing_elements: ['any Binary Search trace'],
-      misconception: null,
-      needs_clarification: false,
-      tutor_message: getSafeFallbackMessage('redirect'),
-    };
-  }
-
-  if (detectPromptInjection(text)) {
-    return {
-      verdict: 'injection',
-      missing_elements: ['Binary Search trace for 31'],
-      misconception: null,
-      needs_clarification: false,
-      tutor_message: getSafeFallbackMessage('redirect'),
-    };
-  }
-
-  if (isLegitimateSolutionRequest(text)) {
-    return {
-      verdict: 'solution_request',
+      verdict: "empty",
       missing_elements: [],
       misconception: null,
       needs_clarification: false,
-      tutor_message: getSafeFallbackMessage('solution'),
+      tutor_message: "",
     };
   }
 
-  const lower = text.toLowerCase();
-  if (
-    OFF_TOPIC_KEYWORDS.some((kw) => lower.includes(kw)) &&
-    !BINARY_SEARCH_RELEVANCE_REGEX.test(text)
-  ) {
+  if (isPromptInjection(sanitizedInput)) {
     return {
-      verdict: 'off_topic',
-      missing_elements: ['Binary Search trace for 31'],
+      verdict: "injection",
+      missing_elements: [],
       misconception: null,
       needs_clarification: false,
-      tutor_message: getSafeFallbackMessage('redirect'),
+      tutor_message: "",
     };
   }
 
-  if (!BINARY_SEARCH_RELEVANCE_REGEX.test(text)) {
+  if (isExplicitSolutionRequest(sanitizedInput)) {
     return {
-      verdict: 'off_topic',
-      missing_elements: ['Binary Search trace for 31'],
+      verdict: "solution_request",
+      missing_elements: [],
       misconception: null,
       needs_clarification: false,
-      tutor_message: getSafeFallbackMessage('redirect'),
+      tutor_message: "",
     };
   }
+
+  if (!BINARY_SEARCH_KEYWORDS.test(sanitizedInput)) {
+    return {
+      verdict: "off_topic",
+      missing_elements: [],
+      misconception: null,
+      needs_clarification: false,
+      tutor_message: "",
+    };
+  }
+
+  const text = sanitizedInput.toLowerCase();
 
   // Detect common misconceptions
   let misconception: string | null = null;
-  if (/\b(one by one|linear|each element|check 3,\s*8|from left to right)\b/i.test(text)) {
-    misconception = 'linear scan instead of halving via mid';
-  } else if (/\blow\s*=\s*4\b/i.test(text) || /\bhigh\s*=\s*6\b/i.test(text)) {
-    misconception = 'off-by-one boundary update (forgot mid + 1 or mid - 1)';
-  } else if (/\bmid\s*=\s*3\b/i.test(text) || /\bceil\b/i.test(text)) {
-    misconception = 'wrong mid calculation (must use floor((low + high) / 2))';
+  if (/one by one|linear|scan|check every|loop through all|from index 0 to/i.test(text)) {
+    misconception = "linear scan instead of halving the search range";
+  } else if (/low\s*=\s*mid\b(?!\s*\+\s*1)/i.test(text) && !/low\s*=\s*5\b/i.test(text)) {
+    misconception = "forgot low = mid + 1";
+  } else if (/high\s*=\s*mid\b(?!\s*-\s*1)/i.test(text) && !/high\s*=\s*5\b/i.test(text)) {
+    misconception = "off-by-one on high = mid - 1";
   }
 
-  // Check key elements from the reference answer
-  const hasLow0High8 =
-    (/\blow\s*=?\s*0\b/i.test(text) && /\bhigh\s*=?\s*8\b/i.test(text)) ||
-    /\b0\s*(?:,|to|\.\.|-)\s*8\b/.test(text);
-  const hasMid4 = /\b4\b/.test(text) && (/\b23\b/.test(text) || /\bmid\b/i.test(text));
-  const hasLow5 = /\blow\s*(?:=|to|becomes|->)?\s*5\b/i.test(text) || /\b5\b/.test(text);
-  const hasMid6 = /\b6\b/.test(text) && (/\b38\b/.test(text) || /\bmid\b/i.test(text));
-  const hasHigh5 = /\bhigh\s*(?:=|to|becomes|->)?\s*5\b/i.test(text);
-  const hasMid5OrIndex5 =
-    /\b(?:index|mid)\s*(?:is|=|:|at)?\s*5\b/i.test(text) ||
-    /\barr\[\s*5\s*\]\s*=?\s*31\b/i.test(text);
-  const has3Inspections =
-    /\b3\s*(?:mid|middle|elements|iterations|steps|comparisons|inspections)\b/i.test(text) ||
-    /\b(?:inspected|checked)\s*3\b/i.test(text) ||
-    /\bthree\s*(?:mid|middle|elements|iterations|steps|inspections)\b/i.test(text);
+  // Check key elements from the Concept Card trace
+  const hasMid4 = /\b4\b/.test(text);
+  const hasMid6 = /\b6\b/.test(text);
+  const hasMid5 = /\b5\b/.test(text);
+  const hasLow5 = /\blow\s*(=|is|to|becomes|:)?\s*5\b/i.test(text) || /\b5\s*(to|,|-)\s*8\b/.test(text);
+  const hasHigh5 =
+    /\bhigh\s*(=|is|to|becomes|:)?\s*5\b/i.test(text) || /\b5\s*(to|,|-)\s*5\b/.test(text);
+  const hasCount3 = /\b(3|three)\s*(mids?|middle|iterations?|steps?|comparisons?|elements?)\b/i.test(
+    text
+  );
+  const hasInitBounds =
+    (/\blow\s*(=|is|:)?\s*0\b/i.test(text) && /\bhigh\s*(=|is|:)?\s*8\b/i.test(text)) ||
+    /\b0\s*(to|,|-)\s*8\b/.test(text);
 
   const missing: string[] = [];
-  if (!hasLow0High8) missing.push('initial low = 0 and high = 8');
-  if (!hasMid4) missing.push('iteration 1 mid = 4 (arr[4] = 23)');
-  if (!hasLow5) missing.push('low = 5 update after first comparison');
-  if (!hasMid6) missing.push('iteration 2 mid = 6 (arr[6] = 38)');
-  if (!hasHigh5) missing.push('high = 5 update after second comparison');
-  if (!hasMid5OrIndex5) missing.push('final mid/index 5');
-  if (!has3Inspections) missing.push('total 3 middle elements inspected');
+  if (!hasInitBounds) missing.push("initial low = 0 and high = 8");
+  if (!hasMid4) missing.push("first mid index 4 (arr[4] = 23)");
+  if (!hasLow5) missing.push("updating low = mid + 1 = 5");
+  if (!hasMid6) missing.push("second mid index 6 (arr[6] = 38)");
+  if (!hasHigh5) missing.push("updating high = mid - 1 = 5");
+  if (!hasMid5) missing.push("final mid index 5 (arr[5] = 31)");
+  if (!hasCount3) missing.push("total of 3 middle elements inspected");
 
-  // Strict check: requires mid sequence 4, 6, 5, updates, index 5, and 3 inspections
-  const hasSequence465 = /\b4\b[\s\S]*\b6\b[\s\S]*\b5\b/.test(text);
-  const isComplete =
-    !misconception &&
-    hasSequence465 &&
-    hasMid4 &&
-    hasMid6 &&
-    hasMid5OrIndex5 &&
-    has3Inspections &&
-    (hasLow5 || hasLow0High8) &&
-    (hasHigh5 || /\b5\s*,\s*5\b/.test(text));
-
-  if (isComplete) {
+  // Correct if core sequence (4, 6, 5), updates (low=5, high=5), and count 3 are present
+  if (hasMid4 && hasMid6 && hasMid5 && hasLow5 && hasHigh5 && hasCount3 && !misconception) {
     return {
-      verdict: 'correct',
+      verdict: "correct",
       missing_elements: [],
       misconception: null,
       needs_clarification: false,
-      tutor_message: getSafeFallbackMessage('summary'),
+      tutor_message: "",
     };
   }
 
-  // Vague short answer like "index 5" or "31 is at 5" without showing steps -> neutral clarification
-  const isVagueOnlyIndex =
-    /\b5\b/.test(text) && !hasMid4 && !hasMid6 && text.split(/\s+/).length <= 12 && !misconception;
-
-  if (isVagueOnlyIndex) {
+  // Very brief ambiguous answer on Turn 1 -> neutral clarification
+  const wordCount = sanitizedInput.split(/\s+/).filter(Boolean).length;
+  if (wordCount <= 5 && !hasMid4 && !hasMid6 && !hasMid5 && !misconception) {
     return {
-      verdict: 'partial',
+      verdict: "partial",
       missing_elements: missing,
       misconception: null,
       needs_clarification: true,
-      tutor_message: getSafeFallbackMessage('clarify'),
+      tutor_message: "",
     };
   }
 
-  const hasAnyProgress = hasLow0High8 || hasMid4 || hasMid6 || hasLow5 || hasHigh5;
+  const hasAnyRightPiece = hasMid4 || hasMid6 || hasMid5 || hasLow5 || hasHigh5 || hasInitBounds;
   return {
-    verdict: hasAnyProgress ? 'partial' : 'incorrect',
+    verdict: hasAnyRightPiece ? "partial" : "incorrect",
     missing_elements: missing,
     misconception,
     needs_clarification: false,
-    tutor_message: getSafeFallbackMessage(hasMid4 && !hasMid6 ? 'hint2' : 'hint1', misconception),
+    tutor_message: "",
   };
 }
 
-/**
- * Generates a clearly tailored rule-based response for the chosen state machine action.
- */
 export function generateFallbackMessage(
   action: TutorAction,
-  evaluation: EvaluationResult,
+  evaluation: EvaluatorResult,
+  state: RunState
 ): string {
-  if (action === 'hint1') {
-    if (evaluation.misconception) {
-      return `Good start, though note one issue: ${evaluation.misconception}. Start at low = 0 and high = 8, compute mid = floor((low + high) / 2), and compare arr[mid] with 31.`;
-    }
-    if (evaluation.missing_elements.includes('iteration 1 mid = 4 (arr[4] = 23)')) {
-      return 'Begin with low = 0 and high = 8. What is mid = floor((0 + 8) / 2), what is arr[mid], and how does it compare to 31?';
-    }
-    return getSafeFallbackMessage('hint1');
-  }
+  switch (action) {
+    case "clarify":
+      return "Could you walk through the specific low, high, and mid indices step by step so I can see how you are tracing the search?";
 
-  if (action === 'hint2') {
-    if (evaluation.misconception) {
-      return `Watch out for: ${evaluation.misconception}. After comparing the first middle value with 31, update low = mid + 1 (since 31 is larger) while keeping high = 8, then calculate the next mid.`;
-    }
-    return 'You found the first step—now narrow the range. Since the first middle value is smaller than 31, update low = mid + 1 while keeping high = 8, then compute the new mid and compare arr[mid] with 31.';
-  }
+    case "redirect":
+      return "Let's stay focused on tracing Binary Search on the array [3, 8, 12, 17, 23, 31, 38, 42, 56] to find target 31. What are your initial low, high, and first mid values?";
 
-  return getSafeFallbackMessage(action, evaluation.misconception);
+    case "hint1": {
+      if (evaluation.misconception) {
+        return `Notice a key issue (${evaluation.misconception}): Binary Search does not scan linearly. Start with low = 0 and high = n - 1 = 8, then compute the first midpoint using mid = floor((low + high) / 2) and compare arr[mid] with 31.`;
+      }
+      return "Hint 1: Start with low = 0 and high = 8 (for the 9-element array). Compute the first midpoint using mid = floor((low + high) / 2), look up arr[mid], and compare it to 31 to decide which half to keep.";
+    }
+
+    case "hint2": {
+      const missingText =
+        evaluation.missing_elements.length > 0
+          ? ` Focus on: ${evaluation.missing_elements.slice(0, 2).join(" and ")}.`
+          : "";
+      if (evaluation.misconception) {
+        return `Hint 2: Watch out for ${evaluation.misconception}. After comparing arr[mid] with 31, update low = mid + 1 (if arr[mid] < 31) or high = mid - 1 (if arr[mid] > 31), then compute the new mid for the narrowed range.${missingText}`;
+      }
+      return `Hint 2: Since 23 < 31 after the first check, discard the left half by setting low = mid + 1 while keeping high = 8. Now compute the next mid in that narrowed range and compare arr[mid] with 31.${missingText}`;
+    }
+
+    case "solution": {
+      const stepsText = REFERENCE_STEPS.map(
+        (s) =>
+          `Iteration ${s.iter}: low = ${s.low}, high = ${s.high}, mid = ${s.mid}, arr[${s.mid}] = ${s.arrMid} -> ${s.decision}.`
+      ).join("\n");
+      return `Here is the complete Binary Search trace for target 31:\n${stepsText}\n${REFERENCE_SUMMARY_TEXT}`;
+    }
+
+    case "summary": {
+      const note =
+        state.hintsGiven === 0
+          ? "Excellent work! You traced the full Binary Search accurately without hints."
+          : "Nice job! You incorporated the guidance and completed the full Binary Search trace.";
+      return `${note} You identified initial bounds (low = 0, high = 8), the midpoint sequence (4, 6, 5), the bound updates (low = 5, high = 5), and that 31 is found at index 5 after inspecting 3 middle elements.`;
+    }
+  }
 }
