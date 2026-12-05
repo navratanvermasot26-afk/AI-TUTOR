@@ -2,7 +2,7 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-@keyframes fadeSlideUp {
+@keyframes fadeSlideIn {
   from {
     opacity: 0;
     transform: translateY(6px);
@@ -14,7 +14,7 @@
 }
 
 .animate-message-in {
-  animation: fadeSlideUp 180ms ease-out forwards;
+  animation: fadeSlideIn 0.2s ease-out both;
 }
 
 @media (prefers-reduced-motion: reduce) {

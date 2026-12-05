@@ -1,10 +1,10 @@
-import { AlertTriangle, Bot, Info, Loader2, User } from 'lucide-react';
-import { useEffect, useRef } from 'react';
-import type { TutorAction } from '../../shared/types';
+import { useEffect, useRef } from "react";
+import { Bot, Sparkles, User } from "lucide-react";
+import type { TutorAction } from "../../shared/types.ts";
 
-export interface ChatMessage {
+export interface ChatEntry {
   id: string;
-  role: 'tutor' | 'learner';
+  role: "tutor" | "learner";
   text: string;
   action?: TutorAction;
   hintLevel?: 1 | 2 | null;
@@ -12,121 +12,75 @@ export interface ChatMessage {
 }
 
 interface TutorChatProps {
-  messages: ChatMessage[];
-  isLoading: boolean;
-  fallbackMode: boolean;
-  errorMessage: string | null;
-  onDismissError: () => void;
+  messages: ChatEntry[];
+  loading: boolean;
 }
 
-export function TutorChat({
-  messages,
-  isLoading,
-  fallbackMode,
-  errorMessage,
-  onDismissError,
-}: TutorChatProps) {
-  const bottomRef = useRef<HTMLDivElement | null>(null);
+export function TutorChat({ messages, loading }: TutorChatProps) {
+  const endRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  }, [messages.length, isLoading]);
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length, loading]);
 
   return (
     <section
       aria-label="Tutor conversation"
-      className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 sm:p-5"
+      className="flex min-h-[280px] flex-col rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900"
     >
-      {fallbackMode && (
-        <div
-          role="status"
-          className="flex items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-200"
-        >
-          <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <div>
-            <strong className="font-semibold">Fallback mode (AI unavailable)</strong>
-            <p className="mt-0.5 text-amber-800 dark:text-amber-300">
-              Using the deterministic rule-based tutor while the Gemini provider is unavailable or over quota. All turn, hint, and assessment rules remain active.
-            </p>
-          </div>
-        </div>
-      )}
-
-      {errorMessage && (
-        <div
-          role="alert"
-          className="flex items-start justify-between gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2.5 text-xs text-rose-900 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200"
-        >
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{errorMessage}</span>
-          </div>
-          <button
-            type="button"
-            onClick={onDismissError}
-            className="shrink-0 font-semibold underline hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 rounded px-1"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
+      <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+        <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+          Socratic Tutor
+        </h2>
+      </div>
 
       <div
+        role="log"
         aria-live="polite"
         aria-relevant="additions"
-        className="flex min-h-[240px] max-h-[440px] flex-col gap-3 overflow-y-auto pr-1"
+        className="flex-1 space-y-3 overflow-y-auto p-4"
       >
         {messages.map((msg) => {
-          const isTutor = msg.role === 'tutor';
+          const isTutor = msg.role === "tutor";
           return (
             <div
               key={msg.id}
-              className={`animate-message-in flex gap-2.5 ${
-                isTutor ? 'items-start' : 'items-start flex-row-reverse'
+              className={`animate-message-in flex gap-3 ${
+                isTutor ? "justify-start" : "justify-end"
               }`}
             >
-              <div
-                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
-                  isTutor
-                    ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300'
-                    : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200'
-                }`}
-                aria-hidden="true"
-              >
-                {isTutor ? (
+              {isTutor && (
+                <div
+                  aria-hidden="true"
+                  className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300"
+                >
                   <Bot className="h-4 w-4" />
-                ) : (
-                  <User className="h-4 w-4" />
-                )}
-              </div>
+                </div>
+              )}
 
               <div
-                className={`max-w-[85%] rounded-xl px-3.5 py-2.5 text-sm leading-relaxed ${
+                className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                   isTutor
-                    ? 'border border-slate-200 bg-slate-50 text-slate-900 dark:border-slate-800 dark:bg-slate-800/80 dark:text-slate-100'
-                    : 'bg-indigo-600 text-white dark:bg-indigo-500'
+                    ? "border border-slate-200 bg-slate-50 text-slate-900 dark:border-slate-800 dark:bg-slate-800/80 dark:text-slate-100"
+                    : "bg-indigo-600 text-white dark:bg-indigo-500"
                 }`}
               >
-                {isTutor && (msg.hintLevel || msg.action === 'clarify' || msg.action === 'redirect') && (
-                  <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                {isTutor && (msg.hintLevel || msg.action === "clarify") && (
+                  <div className="mb-1.5 flex flex-wrap items-center gap-2">
                     {msg.hintLevel && (
-                      <span className="inline-flex items-center rounded bg-indigo-100 px-2 py-0.5 text-[11px] font-semibold text-indigo-800 dark:bg-indigo-950 dark:text-indigo-200">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                        <Sparkles className="h-3 w-3" aria-hidden="true" />
                         Hint {msg.hintLevel} of 2
                       </span>
                     )}
-                    {msg.action === 'clarify' && (
-                      <span className="inline-flex items-center rounded bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800 dark:bg-sky-950 dark:text-sky-200">
+                    {msg.action === "clarify" && (
+                      <span className="inline-flex items-center rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-900 dark:bg-sky-950 dark:text-sky-200">
                         Clarifying Question
                       </span>
                     )}
-                    {msg.action === 'redirect' && (
-                      <span className="inline-flex items-center rounded bg-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:bg-slate-700 dark:text-slate-200">
-                        Stay on Topic
-                      </span>
-                    )}
                     {msg.misconception && (
-                      <span className="inline-flex items-center rounded bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-                        Gap: {msg.misconception}
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Focus: {msg.misconception}
                       </span>
                     )}
                   </div>
@@ -134,20 +88,28 @@ export function TutorChat({
 
                 <p className="whitespace-pre-wrap break-words">{msg.text}</p>
               </div>
+
+              {!isTutor && (
+                <div
+                  aria-hidden="true"
+                  className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200"
+                >
+                  <User className="h-4 w-4" />
+                </div>
+              )}
             </div>
           );
         })}
 
-        {isLoading && (
-          <div
-            role="status"
-            className="flex items-center gap-2 self-start rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300"
-          >
-            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            <span>Evaluating your trace…</span>
+        {loading && (
+          <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
+              <Bot className="h-4 w-4 animate-pulse" aria-hidden="true" />
+            </div>
+            <span>Tutor is thinking...</span>
           </div>
         )}
-        <div ref={bottomRef} />
+        <div ref={endRef} />
       </div>
     </section>
   );

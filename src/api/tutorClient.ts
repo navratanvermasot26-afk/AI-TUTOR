@@ -1,39 +1,32 @@
-import type { TutorApiRequest, TutorApiResponse } from '../../shared/types';
+import type { TutorApiRequest, TutorApiResponse } from "../../shared/types.ts";
 
-const ENDPOINT = '/.netlify/functions/tutor';
-
-async function callTutorApi(payload: TutorApiRequest): Promise<TutorApiResponse> {
-  const res = await fetch(ENDPOINT, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+export async function sendTutorTurn(
+  payload: TutorApiRequest
+): Promise<TutorApiResponse> {
+  const res = await fetch("/.netlify/functions/tutor", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
     body: JSON.stringify(payload),
   });
 
-  const data = (await res.json()) as TutorApiResponse & { error?: string };
+  const data = (await res.json().catch(() => null)) as
+    | TutorApiResponse
+    | { error?: string }
+    | null;
+
   if (!res.ok) {
-    throw new Error(data.error || `Request failed with status ${res.status}`);
+    const message =
+      data && "error" in data && typeof data.error === "string"
+        ? data.error
+        : `Request failed with status ${res.status}`;
+    throw new Error(message);
   }
+
+  if (!data || !("stateToken" in data)) {
+    throw new Error("Unexpected response from tutor service.");
+  }
+
   return data;
-}
-
-export function initRun(): Promise<TutorApiResponse> {
-  return callTutorApi({ action: 'init' });
-}
-
-export function submitLearnerMessage(
-  stateToken: string,
-  message: string,
-): Promise<TutorApiResponse> {
-  return callTutorApi({
-    action: 'submit',
-    stateToken,
-    message,
-  });
-}
-
-export function requestSolution(stateToken: string): Promise<TutorApiResponse> {
-  return callTutorApi({
-    action: 'show_solution',
-    stateToken,
-  });
 }

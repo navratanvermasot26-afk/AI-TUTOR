@@ -1,15 +1,14 @@
-import { Moon, Sun, Sparkles } from 'lucide-react';
-import type { RunStatus } from '../../shared/types';
+import { AlertTriangle, Moon, Sun } from "lucide-react";
 
 interface ProgressHeaderProps {
   turn: number;
   maxTurns: number;
   hintsGiven: number;
   maxHints: number;
-  clarificationUsed: boolean;
-  status: RunStatus;
-  isDark: boolean;
-  onToggleTheme: () => void;
+  darkMode: boolean;
+  onToggleDarkMode: () => void;
+  fallbackBanner: string | null;
+  errorMessage: string | null;
 }
 
 export function ProgressHeader({
@@ -17,72 +16,70 @@ export function ProgressHeader({
   maxTurns,
   hintsGiven,
   maxHints,
-  clarificationUsed,
-  status,
-  isDark,
-  onToggleTheme,
+  darkMode,
+  onToggleDarkMode,
+  fallbackBanner,
+  errorMessage,
 }: ProgressHeaderProps) {
   return (
-    <header className="border-b border-slate-200 bg-white/90 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90 sticky top-0 z-20">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white shadow-sm">
-            <Sparkles className="h-5 w-5" aria-hidden="true" />
-          </div>
-          <div>
-            <h1 className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 sm:text-lg">
-              Teach, Don&apos;t Tell
-            </h1>
-            <p className="text-xs text-slate-600 dark:text-slate-400">
-              Binary Search Socratic Companion
-            </p>
-          </div>
+    <header className="border-b border-slate-200 bg-white/90 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <div className="min-w-0">
+          <h1 className="text-lg font-bold tracking-tight text-slate-900 sm:text-xl dark:text-slate-100">
+            Teach, Don&apos;t Tell
+          </h1>
+          <p className="text-xs text-slate-600 dark:text-slate-400">
+            Socratic Binary Search Tutor
+          </p>
         </div>
 
         <div className="flex items-center gap-2 sm:gap-3">
           <div
-            className="flex flex-wrap items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             aria-label={`Turn ${turn} of ${maxTurns}, Hints ${hintsGiven} of ${maxHints}`}
           >
             <span>
-              Turn <strong className="font-semibold text-slate-900 dark:text-white">{turn}/{maxTurns}</strong>
+              Turn {turn}/{maxTurns}
             </span>
-            <span className="text-slate-400" aria-hidden="true">·</span>
+            <span aria-hidden="true" className="text-slate-400 dark:text-slate-500">
+              •
+            </span>
             <span>
-              Hints <strong className="font-semibold text-slate-900 dark:text-white">{hintsGiven}/{maxHints}</strong>
+              Hints {hintsGiven}/{maxHints}
             </span>
-            {clarificationUsed && (
-              <>
-                <span className="text-slate-400" aria-hidden="true">·</span>
-                <span className="text-indigo-700 dark:text-indigo-300">Clarified</span>
-              </>
-            )}
           </div>
-
-          <span
-            className={`hidden sm:inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${
-              status === 'active'
-                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                : 'bg-slate-200 text-slate-800 dark:bg-slate-700 dark:text-slate-200'
-            }`}
-          >
-            {status === 'active' ? 'Active Run' : 'Completed'}
-          </span>
 
           <button
             type="button"
-            onClick={onToggleTheme}
-            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            onClick={onToggleDarkMode}
+            aria-label={darkMode ? "Switch to light mode" : "Switch to dark mode"}
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 dark:focus-visible:outline-indigo-400"
           >
-            {isDark ? (
-              <Sun className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <Moon className="h-4 w-4" aria-hidden="true" />
-            )}
+            {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
         </div>
       </div>
+
+      {fallbackBanner && (
+        <div
+          role="status"
+          className="border-t border-amber-200 bg-amber-50 px-4 py-2 text-xs font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-200"
+        >
+          <div className="mx-auto flex max-w-6xl items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{fallbackBanner} — using deterministic rule-based tutoring.</span>
+          </div>
+        </div>
+      )}
+
+      {errorMessage && (
+        <div
+          role="alert"
+          className="border-t border-rose-200 bg-rose-50 px-4 py-2 text-xs font-medium text-rose-900 dark:border-rose-900/60 dark:bg-rose-950/60 dark:text-rose-200"
+        >
+          <div className="mx-auto max-w-6xl">{errorMessage}</div>
+        </div>
+      )}
     </header>
   );
 }

@@ -1,263 +1,147 @@
-import { useCallback, useEffect, useState } from 'react';
-import { MAX_HINTS, MAX_TURNS } from '../shared/conceptCard';
-import type {
-  AssessmentSummary,
-  ReferenceStep,
-  RunStatus,
-} from '../shared/types';
-import {
-  initRun,
-  requestSolution,
-  submitLearnerMessage,
-} from './api/tutorClient';
-import { Composer } from './components/Composer';
-import { PracticeCard } from './components/PracticeCard';
-import { ProgressHeader } from './components/ProgressHeader';
-import { SummaryPanel } from './components/SummaryPanel';
-import { type ChatMessage, TutorChat } from './components/TutorChat';
+import { useEffect, useState } from "react";
+import { MAX_HINTS, MAX_TURNS } from "../shared/conceptCard.ts";
+import type { RunStatus, SummaryOutcome } from "../shared/types.ts";
+import { sendTutorTurn } from "./api/tutorClient.ts";
+import { Composer } from "./components/Composer.tsx";
+import { PracticeCard } from "./components/PracticeCard.tsx";
+import { ProgressHeader } from "./components/ProgressHeader.tsx";
+import { SummaryPanel } from "./components/SummaryPanel.tsx";
+import { TutorChat, type ChatEntry } from "./components/TutorChat.tsx";
 
-const WELCOME_MESSAGE: ChatMessage = {
-  id: 'welcome',
-  role: 'tutor',
-  text: 'Welcome! Walk me through how Binary Search finds 31 in the sorted array shown on the left. Include your initial low/high indices, each mid index and arr[mid] value, how low or high updates, the final index, and how many middle elements were inspected.',
+const INITIAL_TUTOR_MESSAGE: ChatEntry = {
+  id: "welcome",
+  role: "tutor",
+  text: "Walk me through how Binary Search finds 31 in the array shown. Include your initial low and high, each mid index and value, how low or high change, the final index, and how many middle elements were inspected.",
 };
 
-function getInitialTheme(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    const saved = window.localStorage.getItem('tdt-theme');
-    if (saved === 'dark') return true;
-    if (saved === 'light') return false;
-    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
-  } catch {
-    return false;
-  }
-}
-
 export default function App() {
-  const [isDark, setIsDark] = useState<boolean>(getInitialTheme);
-  const [stateToken, setStateToken] = useState<string>('');
+  const [darkMode, setDarkMode] = useState<boolean>(false);
+  const [stateToken, setStateToken] = useState<string | null>(null);
   const [turn, setTurn] = useState<number>(0);
   const [hintsGiven, setHintsGiven] = useState<number>(0);
-  const [clarificationUsed, setClarificationUsed] = useState<boolean>(false);
-  const [status, setStatus] = useState<RunStatus>('active');
-  const [fallbackMode, setFallbackMode] = useState<boolean>(false);
-  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
-  const [draft, setDraft] = useState<string>('');
-  const [assessment, setAssessment] = useState<AssessmentSummary | null>(null);
-  const [referenceSteps, setReferenceSteps] = useState<
-    readonly ReferenceStep[] | undefined
-  >(undefined);
-  const [visualStepIndex, setVisualStepIndex] = useState<number>(0);
-  const [isLoading, setIsLoading] = useState<boolean>(false);
+  const [status, setStatus] = useState<RunStatus>("active");
+  const [messages, setMessages] = useState<ChatEntry[]>([INITIAL_TUTOR_MESSAGE]);
+  const [inputValue, setInputValue] = useState<string>("");
+  const [loading, setLoading] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [fallbackBanner, setFallbackBanner] = useState<string | null>(null);
+  const [summary, setSummary] = useState<SummaryOutcome | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
-    if (isDark) {
-      root.classList.add('dark');
+    if (darkMode) {
+      root.classList.add("dark");
     } else {
-      root.classList.remove('dark');
+      root.classList.remove("dark");
     }
-    try {
-      window.localStorage.setItem('tdt-theme', isDark ? 'dark' : 'light');
-    } catch {
-      // Ignore storage errors
-    }
-  }, [isDark]);
+  }, [darkMode]);
 
-  const startNewRun = useCallback(async () => {
-    setIsLoading(true);
+  async function submitTurn(options: { requestSolution?: boolean } = {}) {
+    if (status === "completed" || loading) return;
+
+    const isSolutionReq = Boolean(options.requestSolution);
+    const displayText = isSolutionReq
+      ? "Show me the solution"
+      : inputValue.trim() || "(empty response)";
+
     setErrorMessage(null);
-    try {
-      const res = await initRun();
-      setStateToken(res.stateToken);
-      setTurn(res.state.turn);
-      setHintsGiven(res.state.hintsGiven);
-      setClarificationUsed(res.state.clarificationUsed);
-      setStatus(res.state.status);
-      setFallbackMode(res.fallbackMode);
-      setAssessment(null);
-      setReferenceSteps(undefined);
-      setVisualStepIndex(0);
-      setDraft('');
-      setMessages([
-        {
-          ...WELCOME_MESSAGE,
-          id: `welcome-${res.state.runId}`,
-        },
-      ]);
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to initialize tutoring session.',
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+    setLoading(true);
 
-  useEffect(() => {
-    void startNewRun();
-  }, [startNewRun]);
-
-  const handleSubmit = async () => {
-    if (!stateToken || status !== 'active' || isLoading) return;
-
-    const submittedText = draft;
-    const learnerDisplay =
-      submittedText.trim().length > 0 ? submittedText.trim() : '(Empty submission)';
-
-    const learnerMsg: ChatMessage = {
-      id: `learner-${Date.now()}`,
-      role: 'learner',
-      text: learnerDisplay,
+    const learnerEntry: ChatEntry = {
+      id: `learner-${Date.now()}-${Math.random()}`,
+      role: "learner",
+      text: displayText,
     };
-
-    setMessages((prev) => [...prev, learnerMsg]);
-    setDraft('');
-    setIsLoading(true);
-    setErrorMessage(null);
+    setMessages((prev) => [...prev, learnerEntry]);
+    if (!isSolutionReq) {
+      setInputValue("");
+    }
 
     try {
-      const res = await submitLearnerMessage(stateToken, submittedText);
+      const res = await sendTutorTurn({
+        message: isSolutionReq ? "Show me the answer" : inputValue,
+        stateToken,
+        requestSolution: isSolutionReq,
+      });
+
       setStateToken(res.stateToken);
-      setTurn(res.state.turn);
-      setHintsGiven(res.state.hintsGiven);
-      setClarificationUsed(res.state.clarificationUsed);
-      setStatus(res.state.status);
-      setFallbackMode(res.fallbackMode);
+      setTurn(res.turn);
+      setHintsGiven(res.hintsGiven);
+      setStatus(res.status);
+      setFallbackBanner(res.fallbackBanner);
+      setSummary(res.summary);
 
-      if (res.tutorMessage) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `tutor-${res.state.turn}-${Date.now()}`,
-            role: 'tutor',
-            text: res.tutorMessage!,
-            action: res.lastAction,
-            hintLevel: res.hintLevel ?? null,
-            misconception: res.misconception ?? null,
-          },
-        ]);
-      }
-
-      if (res.assessment) {
-        setAssessment(res.assessment);
-      }
-      if (res.showReferenceSolution && res.referenceSteps) {
-        setReferenceSteps(res.referenceSteps);
-        setVisualStepIndex(0);
-      }
+      const tutorEntry: ChatEntry = {
+        id: `tutor-${Date.now()}-${Math.random()}`,
+        role: "tutor",
+        text: res.tutorMessage,
+        action: res.action,
+        hintLevel: res.hintLevel,
+        misconception: res.misconception,
+      };
+      setMessages((prev) => [...prev, tutorEntry]);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Failed to submit your answer.',
+        err instanceof Error ? err.message : "Failed to reach the tutor service."
       );
+      // Roll back the optimistic learner bubble on transport/validation failure
+      setMessages((prev) => prev.filter((m) => m.id !== learnerEntry.id));
     } finally {
-      setIsLoading(false);
+      setLoading(false);
     }
-  };
+  }
 
-  const handleShowSolution = async () => {
-    if (!stateToken || status !== 'active' || isLoading) return;
-
-    const learnerMsg: ChatMessage = {
-      id: `learner-sol-${Date.now()}`,
-      role: 'learner',
-      text: 'Show me the worked solution.',
-    };
-    setMessages((prev) => [...prev, learnerMsg]);
-    setIsLoading(true);
+  function handleStartNewRun() {
+    setStateToken(null);
+    setTurn(0);
+    setHintsGiven(0);
+    setStatus("active");
+    setMessages([INITIAL_TUTOR_MESSAGE]);
+    setInputValue("");
+    setLoading(false);
     setErrorMessage(null);
-
-    try {
-      const res = await requestSolution(stateToken);
-      setStateToken(res.stateToken);
-      setTurn(res.state.turn);
-      setHintsGiven(res.state.hintsGiven);
-      setClarificationUsed(res.state.clarificationUsed);
-      setStatus(res.state.status);
-      setFallbackMode(res.fallbackMode);
-
-      if (res.tutorMessage) {
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: `tutor-sol-${Date.now()}`,
-            role: 'tutor',
-            text: res.tutorMessage!,
-            action: res.lastAction,
-          },
-        ]);
-      }
-      if (res.assessment) {
-        setAssessment(res.assessment);
-      }
-      if (res.referenceSteps) {
-        setReferenceSteps(res.referenceSteps);
-        setVisualStepIndex(0);
-      }
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Failed to load worked solution.',
-      );
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const showVisualizer = Boolean(
-    status === 'completed' && referenceSteps && referenceSteps.length > 0,
-  );
+    setFallbackBanner(null);
+    setSummary(null);
+  }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
+    <div className="min-h-screen bg-slate-100 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
       <ProgressHeader
         turn={turn}
         maxTurns={MAX_TURNS}
         hintsGiven={hintsGiven}
         maxHints={MAX_HINTS}
-        clarificationUsed={clarificationUsed}
-        status={status}
-        isDark={isDark}
-        onToggleTheme={() => setIsDark((d) => !d)}
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode((d) => !d)}
+        fallbackBanner={fallbackBanner}
+        errorMessage={errorMessage}
       />
 
-      <main className="mx-auto grid max-w-6xl grid-cols-1 gap-5 px-4 py-5 sm:px-6 lg:grid-cols-12 lg:gap-6 lg:py-6">
-        <div className="lg:col-span-5">
+      <main className="mx-auto grid max-w-6xl grid-cols-1 gap-5 px-4 py-5 lg:grid-cols-12 lg:items-start">
+        <div className="lg:col-span-5 lg:sticky lg:top-5">
           <PracticeCard
-            showVisualizer={showVisualizer}
-            visualStepIndex={visualStepIndex}
-            onChangeVisualStep={setVisualStepIndex}
+            status={status}
+            turn={turn}
+            maxTurns={MAX_TURNS}
+            hintsGiven={hintsGiven}
+            maxHints={MAX_HINTS}
           />
         </div>
 
         <div className="flex flex-col gap-4 lg:col-span-7">
-          <TutorChat
-            messages={messages}
-            isLoading={isLoading}
-            fallbackMode={fallbackMode}
-            errorMessage={errorMessage}
-            onDismissError={() => setErrorMessage(null)}
-          />
+          <TutorChat messages={messages} loading={loading} />
 
           <Composer
-            value={draft}
-            onChange={setDraft}
-            onSubmit={handleSubmit}
-            onShowSolution={handleShowSolution}
-            disabled={status !== 'active' || !stateToken}
-            isLoading={isLoading}
-            turn={turn}
-            maxTurns={MAX_TURNS}
+            value={inputValue}
+            onChange={setInputValue}
+            onSubmit={() => submitTurn()}
+            onShowSolution={() => submitTurn({ requestSolution: true })}
+            disabled={status === "completed"}
+            loading={loading}
           />
 
-          {status === 'completed' && assessment && (
-            <SummaryPanel
-              assessment={assessment}
-              referenceSteps={referenceSteps}
-              onStartNewRun={startNewRun}
-              isLoading={isLoading}
-            />
+          {summary && (
+            <SummaryPanel summary={summary} onStartNewRun={handleStartNewRun} />
           )}
         </div>
       </main>
