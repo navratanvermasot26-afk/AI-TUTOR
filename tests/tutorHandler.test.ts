@@ -40,6 +40,7 @@ describe("handleTutorRequest", () => {
     process.env.GEMINI_API_KEY = "test-fake-key";
     process.env.STATE_SECRET = "test-state-secret-at-least-32-characters-long";
     process.env.MODEL_NAME = "gemini-3.5-flash-lite";
+    delete process.env.GOOGLE_GEMINI_BASE_URL;
   });
 
   it("handles first-attempt correct with mocked Gemini", async () => {
@@ -68,6 +69,26 @@ describe("handleTutorRequest", () => {
     expect(data.status).toBe("completed");
     expect(data.fallbackMode).toBe(false);
     expect(data.summary?.label).toBe("Demonstrated Understanding");
+  });
+
+  it.each([
+    ["the AI Gateway when its base URL is set", "https://gateway.example/", "https://gateway.example"],
+    ["Google when no base URL is set", undefined, "https://generativelanguage.googleapis.com"],
+  ])("calls %s, with the key in a header", async (_name, baseUrl, expectedBase) => {
+    if (baseUrl) process.env.GOOGLE_GEMINI_BASE_URL = baseUrl;
+    const calls: Array<{ url: string; key: string | null }> = [];
+    const mockFetch: typeof fetch = async (input, init) => {
+      calls.push({ url: String(input), key: new Headers(init?.headers).get("x-goog-api-key") });
+      return new Response("err", { status: 500 });
+    };
+
+    await handleTutorRequest(makeRequest({ message: "I start with low=0, high=8" }), {
+      fetchImpl: mockFetch,
+    });
+    expect(calls[0]).toEqual({
+      url: `${expectedBase}/v1beta/models/gemini-3.5-flash-lite:generateContent`,
+      key: "test-fake-key",
+    });
   });
 
   it("retries once on invalid JSON, then succeeds", async () => {

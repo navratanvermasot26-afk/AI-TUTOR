@@ -14,6 +14,7 @@ const VALID_VERDICTS: readonly Verdict[] = [
 ];
 
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+const GOOGLE_API_BASE_URL = "https://generativelanguage.googleapis.com";
 
 export type FetchLike = typeof fetch;
 
@@ -27,6 +28,13 @@ function getApiKey(): string {
     throw new Error("GEMINI_API_KEY is not configured.");
   }
   return key;
+}
+
+// Netlify AI Gateway injects GOOGLE_GEMINI_BASE_URL together with a GEMINI_API_KEY that is only
+// valid at that URL. When the project sets its own key, neither is injected and Google is called directly.
+function getBaseUrl(): string {
+  const baseUrl = process.env.GOOGLE_GEMINI_BASE_URL?.trim() || GOOGLE_API_BASE_URL;
+  return baseUrl.replace(/\/+$/, "");
 }
 
 const EVALUATOR_RESPONSE_SCHEMA = {
@@ -85,9 +93,7 @@ async function callGemini(
   const model = getModelName();
   const fetchFn = options.fetchImpl ?? fetch;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `${getBaseUrl()}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
   const generationConfig: Record<string, unknown> = {
     temperature: 0.2,
@@ -101,7 +107,7 @@ async function callGemini(
 
   const res = await fetchFn(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify({
       systemInstruction: {
         parts: [{ text: systemInstruction }],

@@ -117,7 +117,8 @@ export async function handleTutorRequest(
       if (evaluation.verdict === "solution_request" && isPromptInjection(sanitizedInput)) {
         evaluation.verdict = "injection";
       }
-    } catch {
+    } catch (err) {
+      console.error("Gemini evaluation failed; using fallback mode.", err);
       fallbackMode = true;
       evaluation = evaluateFallback(sanitizedInput);
     }
@@ -137,7 +138,8 @@ export async function handleTutorRequest(
         effectiveLearnerMessage,
         deps?.fetchImpl
       );
-    } catch {
+    } catch (err) {
+      console.error("Gemini message generation failed; using fallback mode.", err);
       fallbackMode = true;
       tutorMessage = generateFallbackMessage(action, evaluation, state);
     }
