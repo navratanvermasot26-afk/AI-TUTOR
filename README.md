@@ -16,7 +16,7 @@ Set these in Netlify (or `.env` locally; never commit `.env`):
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | Yes (for AI mode) | Server-side Google Gemini API key. Never exposed to the frontend. |
+| `GEMINI_API_KEY` | No on Netlify; yes elsewhere (for AI mode) | Server-side Google Gemini API key. When unset on Netlify, AI Gateway supplies a key along with `GOOGLE_GEMINI_BASE_URL`, and usage is billed to Netlify credits. Never exposed to the frontend. |
 | `STATE_SECRET` | Yes (production) | Secret (16+ chars) for HMAC-SHA256 signing of stateless run tokens. |
 | `MODEL_NAME` | No (default `gemini-3.5-flash-lite`) | Free-tier Gemini model ID (e.g., `gemini-3.5-flash-lite`, `gemini-3.6-flash`). |
 
@@ -83,14 +83,14 @@ Enforced deterministically in `netlify/functions/lib/stateMachine.ts`:
 npm test
 ```
 
-Covers 26 tests across `tests/stateMachine.test.ts`, `tests/security.test.ts`, and `tests/tutorHandler.test.ts`:
+Covers 28 tests across `tests/stateMachine.test.ts`, `tests/security.test.ts`, and `tests/tutorHandler.test.ts`:
 - All state transitions, counter caps, clarification-limits-hints rule, and deterministic understanding labels
 - HMAC tampering & expiration, input sanitization, leak detection, and scripted prompt-injection payloads
 - End-to-end Netlify function handler with mocked Gemini (JSON retry, quota/error fallback, post-completion blocking)
 
 ## Known Limitations
 
-- Without `GEMINI_API_KEY` configured, the app runs in `"Fallback mode (AI unavailable)"` using keyword/number heuristics rather than semantic LLM evaluation.
+- Without a Gemini key (your own `GEMINI_API_KEY` or one from Netlify AI Gateway), the app runs in `"Fallback mode (AI unavailable)"` using keyword/number heuristics rather than semantic LLM evaluation.
 - Stateless HMAC tokens cannot be server-revoked before their 2-hour TTL without rotating `STATE_SECRET`.
 - Live browser E2E automation was not run in this environment because Chrome remote debugging (`DevToolsActivePort`) was unavailable; all state machine, security, and handler paths are verified via Vitest.
 
